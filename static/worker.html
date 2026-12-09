@@ -1,0 +1,124 @@
+<!DOCTYPE html><html lang="uz"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ishchi — Xomashyo qabuli</title><link rel="stylesheet" href="common.css"><link rel="manifest" href="manifest.json">
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>.pg{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.pb{background:var(--card2);border:1.5px solid var(--border);color:var(--text);padding:10px 4px;text-align:center}.pb.on{border-color:#22c55e;background:rgba(34,197,94,.18)}.pb b{display:block;font-size:13px}.pb span{font-size:11px;color:#22c55e}
+.it{background:var(--card2);border:1px solid var(--border);border-radius:10px;padding:9px;margin-top:8px;font-size:13px}.it.void{opacity:.55;text-decoration:line-through}.tot{font-size:22px;font-weight:800;color:#22c55e}.cash{background:rgba(234,179,8,.15);border:1px solid rgba(234,179,8,.4);padding:10px;border-radius:10px;font-weight:700;margin-top:8px;text-align:center}</style></head>
+<body><div class="wrap narrow">
+<div class="card top" style="background:linear-gradient(135deg,#15803d,#16a34a);color:#fff;border:0"><div><h1 id="who">Ishchi</h1><small style="color:#dcfce7">Tahrirlash/o'chirish yopiq</small></div><div style="text-align:right"><span class="badge" id="net" style="background:rgba(0,0,0,.25)">…</span><br><button class="s" style="margin-top:6px;padding:4px 8px" onclick="logout()">Chiqish</button></div></div>
+<div id="subWarn"></div>
+<div class="card"><h2>Kassa (avans)</h2><div class="grid" style="grid-template-columns:repeat(3,1fr)"><div class="stat"><small>Avans</small><b id="cAdv">0</b></div><div class="stat"><small>Sarflandi</small><b id="cSp">0</b></div><div class="stat"><small>Navbatda</small><b id="cQ">0</b></div></div><div class="cash" id="cRem"></div></div>
+<div class="card"><h2>1. Xomashyoni tanlang</h2><div class="pg" id="pg"></div>
+<div class="row"><div style="flex:1"><label>2. Vazn (kg)</label><input id="kg" type="number" inputmode="decimal" step="0.1" min="0" placeholder="120"></div><div style="flex:1"><label>Narx (1 kg)</label><input id="pr" readonly></div></div>
+<div class="row" style="justify-content:space-between;margin-top:12px"><span>Summa:</span><span class="tot" id="sum">0 so'm</span></div>
+<label>Rasm (ixtiyoriy)</label><input id="ph" type="file" accept="image/*" capture="environment">
+<div class="muted" id="gps" style="margin-top:8px">GPS aniqlanmoqda…</div>
+<button class="g" style="width:100%;margin-top:10px;padding:14px;font-size:15px" id="save">Xaridni saqlash</button>
+<div class="muted" style="margin-top:6px">Yakuniy narxni server xarid vaqtiga qarab qulflaydi.</div></div>
+<div class="card"><h2>Xaridlarim</h2><div id="list"></div></div></div>
+<dialog id="dlg"><h2>Xatolik so'rovi</h2><div class="muted" id="dInfo"></div><label>Sabab</label><textarea id="dWhy" rows="3"></textarea><div class="row"><button class="g" id="dOk">Yuborish</button><button class="s" onclick="$('#dlg').close()">Bekor</button></div></dialog>
+<script src="common.js"></script><script>
+// ---- oflayn navbat (IndexedDB)
+const DB = new Promise((ok, no) => { const r = indexedDB.open("xomashyo", 1); r.onupgradeneeded = () => r.result.createObjectStore("outbox", { keyPath: "client_uid" }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+const store = async (mode, fn) => { const d = await DB; return new Promise((ok, no) => { const t = d.transaction("outbox", mode), r = fn(t.objectStore("outbox")); t.oncomplete = () => ok(r.result); t.onerror = () => no(t.error); }); };
+const outAll = () => store("readonly", s => s.getAll()), outPut = r => store("readwrite", s => s.put(r)), outDel = k => store("readwrite", s => s.delete(k));
+
+let ST = JSON.parse(localStorage.getItem("w_state") || "null"), OUT = [], sel = null, gps = null, flushing = false;
+
+async function tgLogin() {
+  const tg = window.Telegram?.WebApp; if (!tg?.initData) return;
+  tg.ready(); tg.expand();
+  try { const r = await api("/api/auth/telegram", { init_data: tg.initData }); localStorage.setItem("token", r.token); localStorage.setItem("role", r.role); } catch (e) { toast(e.message, 6000); }
+}
+async function load() {
+  try { ST = await api("/api/worker/state"); localStorage.setItem("w_state", JSON.stringify(ST)); } catch (e) { if (!(e instanceof NetError)) toast(e.message); }
+  OUT = (await outAll()).filter(mine); render();
+}
+// navbatdagi yozuvlar faqat shu ishchiniki bo'lsa ko'rsatiladi/yuboriladi (bir telefonda boshqa ishchi kirsa aralashmasin)
+const mine = r => !r.wid || !ST || r.wid === ST.worker_id;
+function pendingSum() { return OUT.reduce((a, r) => a + (r.est || 0), 0); }
+function render() {
+  $("#net").textContent = navigator.onLine ? "Onlayn" : "Oflayn";
+  if (!ST) { $("#who").textContent = "Ma'lumot yo'q — internetga ulaning"; return; }
+  $("#who").textContent = "Ishchi: " + ST.worker;
+  $("#subWarn").innerHTML = ST.sub.status === "GRACE_PERIOD" ? `<div class="alert warn">Obuna muddati tugagan. Xo'jayinga to'lov qilishni ayting (grace: ${ST.sub.grace_until.slice(0, 10)} gacha).</div>` : ST.sub.status === "BLOCKED" ? `<div class="alert danger">Tizim bloklangan. Xarid kiritib bo'lmaydi.</div>` : "";
+  if (!sel || !ST.products.find(p => p.id === sel)) sel = ST.products[0]?.id;
+  $("#pg").innerHTML = ST.products.map(p => `<button class="pb ${p.id === sel ? "on" : ""}" data-id="${p.id}"><b>${esc(p.name)}</b><span>${money(p.price)}</span></button>`).join("") || "<div class='muted'>Mahsulot yo'q</div>";
+  $$(".pb").forEach(b => b.onclick = () => { sel = +b.dataset.id; render(); });
+  const p = ST.products.find(x => x.id === sel); $("#pr").value = p ? money(p.price) + " so'm" : "";
+  const kg = parseFloat($("#kg").value) || 0; $("#sum").textContent = money(kg * (p?.price || 0)) + " so'm";
+  const est = pendingSum();
+  $("#cAdv").textContent = money(ST.cash.advance); $("#cSp").textContent = money(ST.cash.spent + est); $("#cQ").textContent = OUT.length + " ta";
+  $("#cRem").textContent = "Cho'ntakda qolishi kerak: " + money(ST.cash.remaining - est) + " so'm";
+  const pend = OUT.sort((a, b) => b.purchased_at.localeCompare(a.purchased_at)).map(r => `<div class="it" style="border-color:${r.error ? "#ef4444" : "#ca8a04"}"><b>${esc(r.name)}</b> — ${kgf(r.kg)} kg ≈ ${money(r.est)} so'm<div class="muted">${dt(r.purchased_at)} • ${r.error ? "XATO: " + esc(r.error) + ' <a href="#" onclick="retry(\'' + r.client_uid + '\');return false">qayta urinish</a>' : "Oflayn navbatda"}</div></div>`).join("");
+  const done = ST.purchases.map(x => {
+    const st = x.corr_status === "pending" ? "so'rov yuborilgan" : x.corr_status === "rejected" ? "so'rov rad etilgan" : "";
+    return `<div class="it ${x.voided ? "void" : ""}"><b>${esc(x.product)}</b> — ${kgf(x.kg)} kg × ${money(x.unit_price_locked)} = <b>${money(x.total_amount)} so'm</b>
+    <div class="muted">${dt(x.purchased_at)} • #${x.id}${x.voided ? " • bekor qilingan" : ""}${x.time_flag ? " • vaqt belgisi" : ""} ${st ? "• " + st : ""}</div>
+    ${x.voided || x.corr_status === "pending" ? "" : `<a href="#" style="font-size:12px;color:#60a5fa" onclick="ask(${x.id});return false">Xatolik so'rovi yuborish</a>`}</div>`;
+  }).join("");
+  $("#list").innerHTML = pend + done || "<div class='muted'>Hali xarid yo'q.</div>";
+}
+async function flush(force) {
+  if (flushing || !navigator.onLine) return; flushing = true;
+  try {
+    for (const r of (await outAll()).filter(mine).sort((a, b) => a.purchased_at.localeCompare(b.purchased_at))) {
+      if (r.error && !force) continue;
+      try {
+        const { name, est, error, wid, ...body } = r;
+        // 1 daqiqadan keyin yuborilayotgan yozuv — oflayn bo'lgan (server vaqtni shunga qarab belgilaydi)
+        body.is_offline = !!body.is_offline || Date.now() - Date.parse(body.purchased_at) > 60000;
+        await api("/api/purchases", body); await outDel(r.client_uid);
+      } catch (e) {
+        // internet yo'q, server vaqtincha ishlamayapti yoki juda ko'p so'rov — keyinroq avtomatik qayta yuboriladi
+        if (e instanceof NetError || !e.status || e.status >= 500 || e.status === 429 || e.status === 408) break;
+        if (e.status === 401) break;
+        r.error = e.message; await outPut(r);
+      }
+    }
+  } finally { flushing = false; }
+  await load();
+}
+window.retry = async uid => { const r = (await outAll()).find(x => x.client_uid === uid); if (r) { delete r.error; await outPut(r); } flush(true); };
+$("#kg").oninput = render;
+
+function readPhoto(f) {
+  return new Promise(ok => {
+    if (!f) return ok(null);
+    const img = new Image(); img.onload = () => {
+      const k = Math.min(1, 900 / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = img.width * k; c.height = img.height * k; c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); ok(c.toDataURL("image/jpeg", .7));
+      URL.revokeObjectURL(img.src);
+    }; img.onerror = () => { URL.revokeObjectURL(img.src); ok(null); }; img.src = URL.createObjectURL(f);
+  });
+}
+$("#save").onclick = async () => {
+  const kg = parseFloat($("#kg").value), p = ST?.products.find(x => x.id === sel);
+  if (!p) return toast("Mahsulotni tanlang");
+  if (ST.sub?.status === "BLOCKED") return toast("Tizim bloklangan. Xarid kiritib bo'lmaydi.");
+  if (!kg || kg <= 0) return toast("Vaznni to'g'ri kiriting");
+  $("#save").disabled = true;
+  const rec = { client_uid: uuid(), wid: ST.worker_id, product_id: p.id, name: p.name, kg, est: Math.round(kg * p.price), purchased_at: new Date().toISOString(),
+    lat: gps?.lat ?? null, lng: gps?.lng ?? null, photo: await readPhoto($("#ph").files[0]), is_offline: !navigator.onLine };
+  try { await outPut(rec); }               // avval xotiraga — hech qachon yo'qolmaydi
+  catch (e) { $("#save").disabled = false; return toast("Telefon xotirasiga saqlab bo'lmadi: " + e.message, 6000); }
+  $("#kg").value = ""; $("#ph").value = "";
+  OUT = (await outAll()).filter(mine); render();
+  toast(navigator.onLine ? "Saqlandi. Endi o'zgartirib bo'lmaydi." : "Oflayn saqlandi — internet kelganda yuboriladi.");
+  $("#save").disabled = false; flush();
+};
+let askId = null;
+window.ask = id => { askId = id; $("#dInfo").textContent = "Xarid #" + id + " bo'yicha xo'jayinga so'rov"; $("#dWhy").value = ""; $("#dlg").showModal(); };
+$("#dOk").onclick = async () => { const r = await act(() => api("/api/corrections", { purchase_id: askId, reason: $("#dWhy").value }), "So'rov yuborildi"); if (r) { $("#dlg").close(); load(); } };
+
+function watchGps() {
+  if (!navigator.geolocation) return $("#gps").textContent = "GPS qo'llab-quvvatlanmaydi";
+  navigator.geolocation.watchPosition(p => { gps = { lat: p.coords.latitude, lng: p.coords.longitude }; $("#gps").textContent = `GPS tasdiqlandi: ${gps.lat.toFixed(5)}, ${gps.lng.toFixed(5)} (±${Math.round(p.coords.accuracy)} m)`; },
+    () => { gps = null; $("#gps").textContent = "GPS ruxsat berilmagan — xaridlar joylashuvsiz saqlanadi"; }, { enableHighAccuracy: true, maximumAge: 60000, timeout: 20000 });
+}
+addEventListener("online", () => { render(); flush(); }); addEventListener("offline", render);
+(async () => {
+  if (!token()) await tgLogin();
+  if (!requireRole("worker")) return;
+  watchGps(); await load(); flush(); setInterval(() => flush(), 30000); setInterval(load, 120000);
+})();
+</script></body></html>

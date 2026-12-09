@@ -1,0 +1,23 @@
+<!DOCTYPE html><html lang="uz"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Super-admin — Xomashyo</title><link rel="stylesheet" href="common.css"></head>
+<body><div class="wrap"><div class="card top"><div><h1>Super-admin paneli</h1><small>Mijozlar (xo'jayinlar), obuna va bloklash</small></div><button class="s" onclick="logout()">Chiqish</button></div>
+<div class="card"><h2>Yangi mijoz (xo'jayin) yaratish</h2><div class="row"><input id="n" placeholder="Korxona nomi"><input id="o" placeholder="Xo'jayin ismi"><input id="ph" placeholder="Telefon"></div><div class="row"><input id="l" placeholder="Login"><input id="p" type="password" placeholder="Parol (6+)"><input id="t" type="number" placeholder="Sinov kunlari (15)"><button class="g" id="add">Yaratish</button></div></div>
+<div class="card"><h2>Mijozlar</h2><div id="orgs"></div></div>
+<div class="card"><h2>Umumiy audit jurnal <span id="chain"></span></h2><div id="log" class="scroll"></div></div></div>
+<script src="common.js"></script><script>
+if (!requireRole("super_admin")) throw 0;
+async function load() {
+  const o = await api("/api/admin/orgs");
+  $("#orgs").innerHTML = `<div class="scroll"><table><tr><th>Korxona</th><th>Holat</th><th>Tugash sanasi</th><th class="n">Ishchi</th><th class="n">Xarid</th><th></th></tr>${o.map(x => `<tr><td><b>${esc(x.name)}</b><div class="muted">${esc(x.owner_name)} ${esc(x.phone)}</div></td><td>${subBadge(x.sub)}</td><td>${x.sub.paid_until.slice(0, 10)} (${x.sub.days_left} kun)</td><td class="n">${x.workers}</td><td class="n">${x.purchases}</td>
+  <td><button class="g" data-r="${x.id}">+30 kun</button> <button class="s" data-rc="${x.id}">+ kun…</button> <button class="${x.is_blocked ? "g" : "r"}" data-b="${x.id}" data-v="${x.is_blocked ? 0 : 1}">${x.is_blocked ? "Blokdan chiqarish" : "Bloklash"}</button> <button class="s" data-pw="${x.id}">Parol</button></td></tr>`).join("")}</table></div>`;
+  $$("[data-r]").forEach(b => b.onclick = async () => { if (await act(() => api(`/api/admin/orgs/${b.dataset.r}/renew`, { days: 30 }), "Uzaytirildi")) load(); });
+  $$("[data-rc]").forEach(b => b.onclick = async () => { const d = parseInt(prompt("Necha kun qo'shilsin?", "30")); if (d && await act(() => api(`/api/admin/orgs/${b.dataset.rc}/renew`, { days: d }), "Uzaytirildi")) load(); });
+  $$("[data-b]").forEach(b => b.onclick = async () => { if (await act(() => api(`/api/admin/orgs/${b.dataset.b}/block`, { blocked: b.dataset.v === "1" }), "Bajarildi")) load(); });
+  $$("[data-pw]").forEach(b => b.onclick = async () => { const p = prompt("Xo'jayin uchun yangi parol (6+ belgi):"); if (p) act(() => api(`/api/admin/orgs/${b.dataset.pw}/password`, { password: p }), "Parol o'zgardi"); });
+  const a = await api("/api/admin/audit");
+  $("#chain").innerHTML = `<span class="badge ${a.chain.ok ? "b-ok" : "b-bad"}">${a.chain.ok ? "zanjir butun (" + a.chain.checked + ")" : "BUZILGAN #" + a.chain.broken_at}</span>`;
+  $("#log").innerHTML = `<table><tr><th>Vaqt</th><th>Org</th><th>Kim</th><th>Amal</th><th>Tafsilot</th></tr>${a.logs.slice(0, 100).map(x => `<tr><td>${dt(x.created_at)}</td><td>${x.org_id ?? ""}</td><td>${esc(x.actor_name)}</td><td>${x.action}</td><td>${esc(x.details)}</td></tr>`).join("")}</table>`;
+}
+$("#add").onclick = async () => { if (await act(() => api("/api/admin/orgs", { name: $("#n").value, owner_name: $("#o").value, phone: $("#ph").value, login: $("#l").value, password: $("#p").value, trial_days: $("#t").value ? +$("#t").value : null }), "Mijoz yaratildi")) { $$("input").forEach(i => i.value = ""); load(); } };
+load();
+</script></body></html>

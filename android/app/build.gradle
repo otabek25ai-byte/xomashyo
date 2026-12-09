@@ -1,0 +1,27 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'uz.xomashyo.app'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'uz.xomashyo.app'
+        minSdk 24
+        targetSdk 34   // 35 da Android 15 ekranni status-bar ostiga cho'zib yuboradi
+        versionCode 1
+        versionName '1.1'
+    }
+
+    buildTypes {
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

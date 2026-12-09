@@ -1,0 +1,97 @@
+<!DOCTYPE html><html lang="uz"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Xo'jayin paneli — Xomashyo</title><link rel="stylesheet" href="common.css"></head>
+<body><div class="wrap">
+<div class="card top"><div><h1 id="org">Xo'jayin paneli</h1><small id="subTxt"></small></div><div class="row" style="margin:0"><span id="subB"></span><button class="s" id="tgBtn">Telegramni ulash</button><button class="s" id="pwBtn">Parol</button><button class="s" onclick="logout()">Chiqish</button></div></div>
+<div class="tabs" id="tabs"></div><div id="view"></div></div>
+<dialog id="dlg"><div id="dBody"></div><div class="row"><button class="s" onclick="$('#dlg').close()">Yopish</button></div></dialog>
+<script src="common.js"></script><script>
+if (!requireRole("owner")) throw 0;
+const TABS = { ov: "Umumiy", pr: "Mahsulotlar", wk: "Ishchilar va kassa", bu: "Xaridlar", rp: "Hisobotlar", co: "So'rovlar", lg: "Audit jurnal" };
+let tab = "ov", W = [], P = [], rep = { period: "daily", day: new Date().toLocaleDateString("sv") };
+const V = $("#view"), tabs = $("#tabs");
+tabs.innerHTML = Object.entries(TABS).map(([k, v]) => `<button data-k="${k}">${v}</button>`).join("");
+tabs.onclick = e => { if (e.target.dataset.k) go(e.target.dataset.k); };
+const dlg = html => { $("#dBody").innerHTML = html; $("#dlg").showModal(); };
+const val = id => $("#" + id).value;
+async function go(k) { tab = k; $$("#tabs button").forEach(b => b.classList.toggle("on", b.dataset.k === k)); V.innerHTML = '<div class="card muted">Yuklanmoqda…</div>'; await VIEWS[k](); }
+const tbl = (h, r) => `<div class="scroll"><table><tr>${h.map(x => `<th class="${x[0] === ">" ? "n" : ""}">${x.replace(/^>/, "")}</th>`).join("")}</tr>${r.join("") || `<tr><td colspan="${h.length}" class="muted">Ma'lumot yo'q</td></tr>`}</table></div>`;
+
+const VIEWS = {
+  async ov() {
+    const o = await api("/api/owner/overview");
+    $("#org").textContent = o.org; $("#subB").innerHTML = subBadge(o.sub);
+    $("#subTxt").textContent = `Obuna: ${o.sub.paid_until.slice(0, 10)} gacha (${o.sub.days_left} kun) • grace ${o.sub.grace_days} kun`;
+    V.innerHTML = `<div class="card"><h2>Bugun</h2><div class="grid"><div class="stat"><small>Xaridlar</small><b>${o.today.count} ta</b></div><div class="stat"><small>Jami vazn</small><b>${kgf(o.today.total_kg)} kg</b></div><div class="stat"><small>Jami summa</small><b>${money(o.today.total_sum)}</b></div><div class="stat"><small>Ishchilar qo'lida qolishi kerak</small><b>${money(o.cash.remaining)}</b></div></div></div>
+    <div class="card"><h2>Ogohlantirishlar</h2>${o.alerts.map(a => `<div class="alert ${a.level}">${esc(a.text)}</div>`).join("") || '<div class="muted">Hammasi joyida.</div>'}</div>
+    <div class="card"><h2>Kassa — ishchilar</h2>${tbl(["Ishchi", ">Avans", ">Sarflandi", ">Qolishi kerak"], o.cash.workers.map(w => `<tr><td>${esc(w.full_name)}</td><td class="n">${money(w.advance)}</td><td class="n">${money(w.spent)}</td><td class="n"><b>${money(w.remaining)}</b></td></tr>`))}</div>`;
+  },
+  async pr() {
+    P = await api("/api/owner/products");
+    V.innerHTML = `<div class="card"><h2>Yangi mahsulot</h2><div class="row"><input id="npn" placeholder="Nomi (masalan: Alyuminiy)"><input id="npp" type="number" placeholder="1 kg narxi (so'm)"><button class="g" id="npa">Qo'shish</button></div></div>
+    <div class="card"><h2>Mahsulotlar va narxlar</h2>${tbl(["Mahsulot", ">Hozirgi narx", "Rejalashtirilgan", "Narxni o'zgartirish", ""], P.map(p => `<tr style="opacity:${p.is_active ? 1 : .5}"><td><b>${esc(p.name)}</b></td><td class="n">${money(p.price)}</td><td>${p.next_price ? money(p.next_price.price_per_kg) + " (" + dt(p.next_price.effective_from) + ")" : "—"}</td>
+      <td><div class="row" style="margin:0"><input id="pp${p.id}" type="number" placeholder="Yangi narx" style="max-width:110px"><input id="pe${p.id}" type="datetime-local" style="max-width:190px" title="Bo'sh = hozirdan"><button data-set="${p.id}">Saqlash</button></div></td>
+      <td><button class="s" data-hist="${p.id}">Tarix</button> <button class="${p.is_active ? "r" : "g"}" data-act="${p.id}">${p.is_active ? "O'chirish" : "Yoqish"}</button></td></tr>`))}
+      <div class="muted" style="margin-top:6px">Narx o'zgarganda eski xaridlar eski narxda qoladi. Narxni o'tgan vaqtga o'zgartirib bo'lmaydi.</div></div>`;
+    $("#npa").onclick = async () => { if (await act(() => api("/api/owner/products", { name: val("npn"), price: +val("npp") }), "Mahsulot qo'shildi")) go("pr"); };
+    $$("[data-set]").forEach(b => b.onclick = async () => { const id = b.dataset.set, e = val("pe" + id);
+      if (await act(() => api(`/api/owner/products/${id}/price`, { price: +val("pp" + id), effective_from: e ? new Date(e).toISOString() : null }), "Narx saqlandi")) go("pr"); });
+    $$("[data-act]").forEach(b => b.onclick = async () => { const p = P.find(x => x.id == b.dataset.act); if (await act(() => api(`/api/owner/products/${p.id}/active`, { active: !p.is_active }))) go("pr"); });
+    $$("[data-hist]").forEach(b => b.onclick = async () => { const h = await act(() => api(`/api/owner/products/${b.dataset.hist}/prices`)); if (h) dlg("<h2>Narx tarixi</h2>" + tbl(["Kuchga kirgan", ">Narx", "Kim"], h.map(x => `<tr><td>${dt(x.effective_from)}</td><td class="n">${money(x.price_per_kg)}</td><td>${esc(x.by || "")}</td></tr>`))); });
+  },
+  async wk() {
+    W = await api("/api/owner/workers");
+    V.innerHTML = `<div class="card"><h2>Yangi ishchi</h2><div class="row"><input id="wn" placeholder="Ismi"><input id="wl" placeholder="Login (ixtiyoriy)"><input id="wp" type="password" placeholder="Parol (ixtiyoriy)"><button class="g" id="wa">Qo'shish</button></div>
+      <div class="muted">Telegram orqali kirish uchun ishchi qo'shilgach "Ulash kodi" ni oling va ishchi botga <b>/link KOD</b> yuborsin.</div></div>
+    <div class="card"><h2>Avans berish / qaytarib olish</h2><div class="row"><select id="av">${W.filter(w => w.is_active).map(w => `<option value="${w.id}">${esc(w.full_name)}</option>`).join("")}</select><input id="aa" type="number" placeholder="Summa (so'm)"><select id="as"><option value="1">Avans berish</option><option value="-1">Qaytarib olish</option></select><input id="an" placeholder="Izoh"><button class="a" id="ab">Saqlash</button></div></div>
+    <div class="card"><h2>Ishchilar</h2>${tbl(["Ishchi", ">Avans", ">Sarflandi", ">Qolishi kerak", "Telegram", ""], W.map(w => `<tr style="opacity:${w.is_active ? 1 : .5}"><td>${esc(w.full_name)}<div class="muted">${esc(w.login || "")}</div></td><td class="n">${money(w.advance)}</td><td class="n">${money(w.spent)}</td><td class="n"><b>${money(w.remaining)}</b></td><td>${w.tg_linked ? "ulangan" : "—"}</td>
+      <td><button class="s" data-code="${w.id}">Ulash kodi</button> <button class="s" data-pw="${w.id}">Parol</button> <button class="${w.is_active ? "r" : "g"}" data-wa="${w.id}">${w.is_active ? "O'chirish" : "Yoqish"}</button></td></tr>`))}</div>`;
+    $("#wa").onclick = async () => { const r = await act(() => api("/api/owner/workers", { full_name: val("wn"), login: val("wl") || null, password: val("wp") || null }), "Ishchi qo'shildi"); if (r) { dlg(`<h2>Ulash kodi</h2><p>Ishchi botga yuborsin:<br><b style="font-size:20px">/link ${r.link_code}</b></p><div class="muted">Kod 30 daqiqa amal qiladi.</div>`); go("wk"); } };
+    $("#ab").onclick = async () => { if (await act(() => api("/api/owner/advances", { worker_id: +val("av"), amount: val("as") * Math.abs(+val("aa")), note: val("an") }), "Saqlandi")) go("wk"); };
+    $$("[data-code]").forEach(b => b.onclick = async () => { const r = await act(() => api(`/api/owner/workers/${b.dataset.code}/link-code`, {})); if (r) dlg(`<h2>Ulash kodi</h2><p>Ishchi botga yuborsin:<br><b style="font-size:20px">/link ${r.code}</b></p>`); });
+    $$("[data-pw]").forEach(b => b.onclick = () => { dlg(`<h2>Yangi parol</h2><input id="np" type="password"><div class="row"><button class="g" id="npok">Saqlash</button></div>`); $("#npok").onclick = async () => { if (await act(() => api(`/api/owner/workers/${b.dataset.pw}/password`, { password: val("np") }), "Parol o'zgardi")) $("#dlg").close(); }; });
+    $$("[data-wa]").forEach(b => b.onclick = async () => { const w = W.find(x => x.id == b.dataset.wa); if (await act(() => api(`/api/owner/workers/${w.id}/active`, { active: !w.is_active }))) go("wk"); });
+  },
+  async bu() {
+    W = await api("/api/owner/workers"); P = await api("/api/owner/products");
+    V.innerHTML = `<div class="card"><h2>Xaridlar</h2><div class="row"><input id="f1" type="date" value="${rep.day}"><input id="f2" type="date" value="${rep.day}"><select id="fw"><option value="">Barcha ishchilar</option>${W.map(w => `<option value="${w.id}">${esc(w.full_name)}</option>`).join("")}</select><select id="fp"><option value="">Barcha mahsulotlar</option>${P.map(p => `<option value="${p.id}">${esc(p.name)}</option>`).join("")}</select><button id="fg">Ko'rsatish</button><button class="s" id="fc">CSV</button></div><div id="bl"></div></div>`;
+    const q = () => { const s = new Date(val("f1") + "T00:00:00"), e = new Date(val("f2") + "T00:00:00"); e.setDate(e.getDate() + 1);
+      return `start=${encodeURIComponent(s.toISOString())}&end=${encodeURIComponent(e.toISOString())}`; };
+    $("#fg").onclick = async () => {
+      const w = val("fw"), p = val("fp"), r = await act(() => api(`/api/owner/purchases?${q()}${w ? "&worker_id=" + w : ""}${p ? "&product_id=" + p : ""}`)); if (!r) return;
+      $("#bl").innerHTML = tbl(["#", "Vaqt", "Ishchi", "Mahsulot", ">Kg", ">Narx", ">Summa", "Belgilar", ""], r.map(x => `<tr style="${x.voided ? "opacity:.5;text-decoration:line-through" : ""}"><td>${x.id}</td><td>${dt(x.purchased_at)}</td><td>${esc(x.worker)}</td><td>${esc(x.product)}</td><td class="n">${kgf(x.kg)}</td><td class="n">${money(x.unit_price_locked)}</td><td class="n"><b>${money(x.total_amount)}</b></td>
+        <td>${x.lat != null ? `<a href="https://maps.google.com/?q=${x.lat},${x.lng}" target="_blank" rel="noopener">GPS</a>` : '<span class="muted">GPS yo‘q</span>'} ${x.has_photo ? `<a href="#" data-ph="${x.id}">rasm</a>` : ""} ${x.is_offline ? "oflayn" : ""} ${x.time_flag ? "⚠" + x.time_flag : ""}</td>
+        <td>${x.voided ? "" : `<button class="s" data-vd="${x.id}">Bekor</button>`}</td></tr>`));
+      $$("[data-ph]").forEach(a => a.onclick = async e => { e.preventDefault(); const b = await act(() => api(`/api/photos/${a.dataset.ph}`)); if (b) dlg(`<img src="${URL.createObjectURL(b)}" style="max-width:100%;border-radius:10px">`); });
+      $$("[data-vd]").forEach(b => b.onclick = () => { dlg(`<h2>Xaridni bekor qilish #${b.dataset.vd}</h2><label>Sabab</label><input id="vr"><label>Yangi vazn (kg) — to'g'rilash uchun, bo'sh = shunchaki bekor</label><input id="vk" type="number" step="0.1"><div class="row"><button class="r" id="vok">Tasdiqlash</button></div>`);
+        $("#vok").onclick = async () => { if (await act(() => api(`/api/owner/purchases/${b.dataset.vd}/void`, { reason: val("vr"), new_kg: val("vk") ? +val("vk") : null }), "Bajarildi")) { $("#dlg").close(); $("#fg").click(); } }; });
+    };
+    $("#fc").onclick = async () => { const b = await act(() => api("/api/owner/export.csv?" + q())); if (b) { const a = document.createElement("a"); a.href = URL.createObjectURL(b); a.download = "xaridlar.csv"; a.click(); } };
+    $("#fg").click();
+  },
+  async rp() {
+    const r = await api(`/api/owner/report?period=${rep.period}&day=${rep.day}`);
+    V.innerHTML = `<div class="card"><h2>Hisobot</h2><div class="row">${[["daily", "Kunlik"], ["weekly", "Haftalik"], ["monthly", "Oylik"], ["yearly", "Yillik"]].map(([k, v]) => `<button class="${rep.period === k ? "" : "s"}" data-per="${k}">${v}</button>`).join("")}<input type="date" id="rd" value="${rep.day}" style="max-width:170px"></div>
+      <div class="muted" style="margin-top:8px">Davr: ${r.from} … ${r.to} ${r.voided ? "• bekor qilingan: " + r.voided + " ta" : ""}</div>
+      <div class="grid" style="margin-top:8px"><div class="stat"><small>Xaridlar</small><b>${r.count}</b></div><div class="stat"><small>Jami vazn</small><b>${kgf(r.total_kg)} kg</b></div><div class="stat"><small>Jami summa</small><b>${money(r.total_sum)}</b></div><div class="stat"><small>Qo'lda qolishi kerak</small><b>${money(r.cash.remaining)}</b></div></div></div>
+      <div class="card"><h2>Mahsulotlar bo'yicha</h2>${tbl(["Mahsulot", ">Xarid", ">Kg", ">Summa"], r.by_product.map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.count}</td><td class="n">${kgf(x.kg)}</td><td class="n">${money(x.sum)}</td></tr>`))}</div>
+      <div class="card"><h2>Ishchilar bo'yicha</h2>${tbl(["Ishchi", ">Xarid", ">Kg", ">Summa"], r.by_worker.map(x => `<tr><td>${esc(x.name)}</td><td class="n">${x.count}</td><td class="n">${kgf(x.kg)}</td><td class="n">${money(x.sum)}</td></tr>`))}</div>`;
+    $$("[data-per]").forEach(b => b.onclick = () => { rep.period = b.dataset.per; go("rp"); }); $("#rd").onchange = e => { rep.day = e.target.value || rep.day; go("rp"); };
+  },
+  async co() {
+    const c = await api("/api/owner/corrections");
+    V.innerHTML = `<div class="card"><h2>Ishchilarning tuzatish so'rovlari</h2>${tbl(["Vaqt", "Ishchi", "Xarid", "Sabab", "Holat", ""], c.map(x => `<tr><td>${dt(x.created_at)}</td><td>${esc(x.worker)}</td><td>#${x.purchase_id} ${esc(x.product)} ${kgf(x.kg)} kg = ${money(x.total_amount)}</td><td>${esc(x.reason)}</td><td>${x.status}</td>
+      <td>${x.status === "pending" ? `<button class="g" data-cc="${x.id}">To'g'rilash</button> <button class="r" data-cv="${x.id}">Bekor</button> <button class="s" data-cr="${x.id}">Rad</button>` : esc(x.owner_note)}</td></tr>`))}</div>`;
+    const res = (id, body, m) => async () => { if (await act(() => api("/api/owner/corrections/" + id, body), m)) go("co"); };
+    $$("[data-cv]").forEach(b => b.onclick = res(b.dataset.cv, { action: "void" }, "Xarid bekor qilindi"));
+    $$("[data-cr]").forEach(b => b.onclick = res(b.dataset.cr, { action: "reject" }, "Rad etildi"));
+    $$("[data-cc]").forEach(b => b.onclick = () => { dlg(`<h2>To'g'ri vaznni kiriting</h2><input id="ck" type="number" step="0.1"><div class="row"><button class="g" id="cok">Saqlash</button></div>`); $("#cok").onclick = async () => { if (await act(() => api("/api/owner/corrections/" + b.dataset.cc, { action: "correct", new_kg: +val("ck") }), "To'g'rilandi")) { $("#dlg").close(); go("co"); } }; });
+  },
+  async lg() {
+    const r = await api("/api/owner/audit");
+    V.innerHTML = `<div class="card"><h2>Audit jurnal <span class="badge ${r.chain.ok ? "b-ok" : "b-bad"}">${r.chain.ok ? "zanjir butun (" + r.chain.checked + ")" : "BUZILGAN: #" + r.chain.broken_at}</span></h2><div class="muted">Jurnal bazaning o'zida o'chirish va o'zgartirishdan himoyalangan, har yozuv oldingisining xeshiga bog'langan.</div>${tbl(["Vaqt", "Kim", "Amal", "Tafsilot"], r.logs.map(x => `<tr><td>${dt(x.created_at)}</td><td>${esc(x.actor_name)}</td><td>${x.action}</td><td>${esc(x.details)}</td></tr>`))}</div>`;
+  }
+};
+$("#tgBtn").onclick = async () => { const r = await act(() => api("/api/me/link-code", {})); if (r) dlg(`<h2>Telegramni ulash</h2><p>Botga yuboring:<br><b style="font-size:20px">/link ${r.code}</b></p><div class="muted">Shundan so'ng har kuni 20:00 da hisobot keladi. Kod 30 daqiqa amal qiladi.</div>`); };
+$("#pwBtn").onclick = () => { dlg(`<h2>Parolni almashtirish</h2><input id="o1" type="password" placeholder="Eski parol"><input id="o2" type="password" placeholder="Yangi parol" style="margin-top:8px"><div class="row"><button class="g" id="pok">Saqlash</button></div>`); $("#pok").onclick = async () => { if (await act(() => api("/api/me/password", { old: val("o1"), new: val("o2") }), "Parol o'zgardi. Qayta kiring.")) setTimeout(logout, 1200); }; };
+go("ov");
+</script></body></html>

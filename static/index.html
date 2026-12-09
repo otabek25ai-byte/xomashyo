@@ -1,0 +1,19 @@
+<!DOCTYPE html><html lang="uz"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kirish — Xomashyo nazorat</title><link rel="stylesheet" href="common.css"><link rel="manifest" href="manifest.json">
+<script src="https://telegram.org/js/telegram-web-app.js"></script></head>
+<body><div class="wrap narrow" style="margin-top:8vh"><div class="card">
+<h2 style="font-size:19px">Xomashyo qabuli va nazorat tizimi</h2><div class="muted" id="msg">Tizimga kiring</div>
+<label>Login</label><input id="l" autocomplete="username" autocapitalize="none">
+<label>Parol</label><input id="p" type="password" autocomplete="current-password">
+<div class="row"><button class="g" style="flex:1" id="go">Kirish</button></div></div></div>
+<script src="common.js"></script><script>
+const GO = { worker: "/worker.html", owner: "/owner.html", super_admin: "/admin.html" };
+function done(r) { localStorage.setItem("token", r.token); localStorage.setItem("role", r.role); location.href = GO[r.role]; }
+$("#go").onclick = async () => { const r = await act(() => api("/api/auth/login", { login: $("#l").value, password: $("#p").value })); if (r) done(r); };
+$("#p").onkeydown = e => e.key === "Enter" && $("#go").click();
+(async () => {
+  const tg = window.Telegram?.WebApp;
+  if (tg?.initData) { try { done(await api("/api/auth/telegram", { init_data: tg.initData })); return; } catch (e) { $("#msg").textContent = e.message; } }
+  else if (token() && GO[localStorage.getItem("role")]) location.href = GO[localStorage.getItem("role")];
+})();
+</script></body></html>
