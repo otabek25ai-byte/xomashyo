@@ -23,6 +23,7 @@ import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -31,8 +32,14 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Xomashyo nazorat tizimi uchun Android ilova.
@@ -40,7 +47,9 @@ import java.util.List;
  */
 public class MainActivity extends Activity {
     private static final int REQ_FILE = 1, REQ_LOCATION = 2, REQ_START = 3;
-    private static final String PREFS = "xomashyo", KEY_URL = "server_url";
+    private static final String PREFS = "xomashyo", KEY_URL = "server_url", KEY_MODE = "mode";
+    // Sinov rejimi: sahifalar APK ichidan (assets) beriladi, /api so'rovlarini demo-api.js telefonning o'zida bajaradi
+    private static final String DEMO_HOST = "xomashyo.demo", DEMO_URL = "https://" + DEMO_HOST + "/";
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
     private WebView web;
@@ -66,9 +75,47 @@ public class MainActivity extends Activity {
         setupWebView();
         askStartPermissions();
 
-        String url = serverUrl();
-        if (url == null) askServer(true);
-        else web.loadUrl(url + "/");
+        web.loadUrl(startUrl());     // server so'ralmaydi: standart holatda sinov rejimi ochiladi
+    }
+
+    private boolean isDemo() {
+        return serverUrl() == null || !"server".equals(getSharedPreferences(PREFS, MODE_PRIVATE).getString(KEY_MODE, "demo"));
+    }
+
+    private String startUrl() {
+        return isDemo() ? DEMO_URL : serverUrl() + "/";
+    }
+
+    private void setDemo(boolean demo) {
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_MODE, demo ? "demo" : "server").apply();
+        web.clearHistory();
+        web.loadUrl(startUrl());
+    }
+
+    private WebResourceResponse demoAsset(Uri u) {
+        String path = u.getPath();
+        if (path == null || path.equals("/") || path.isEmpty()) path = "/index.html";
+        String name = path.substring(1);
+        String mime = name.endsWith(".html") ? "text/html" : name.endsWith(".js") ? "application/javascript"
+                : name.endsWith(".css") ? "text/css" : name.endsWith(".json") ? "application/json"
+                : name.endsWith(".svg") ? "image/svg+xml" : name.endsWith(".png") ? "image/png" : "application/octet-stream";
+        Map<String, String> headers = new HashMap<>();
+        headers.put("Cache-Control", "no-cache");
+        try (InputStream in = getAssets().open(name)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+            byte[] data = out.toByteArray();
+            if (mime.equals("text/html")) {   // har bir sahifaga sinov API sini birinchi bo'lib ulaymiz
+                String html = new String(data, StandardCharsets.UTF_8).replaceFirst("<head>", "<head><script src=\"/demo-api.js\"></script>");
+                data = html.getBytes(StandardCharsets.UTF_8);
+            }
+            return new WebResourceResponse(mime, "utf-8", 200, "OK", headers, new ByteArrayInputStream(data));
+        } catch (Exception e) {
+            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers,
+                    new ByteArrayInputStream("Topilmadi".getBytes(StandardCharsets.UTF_8)));
+        }
     }
 
     // ------------------------------------------------------------------ WebView sozlamalari
@@ -94,6 +141,15 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                Uri u = request.getUrl();
+                if (DEMO_HOST.equalsIgnoreCase(u.getHost())) return demoAsset(u);
+                if (isDemo() && "telegram.org".equalsIgnoreCase(u.getHost()))   // internetsiz ham tez ochilsin
+                    return new WebResourceResponse("application/javascript", "utf-8", new ByteArrayInputStream(new byte[0]));
+                return null;
+            }
+
+            @Override
             public void onPageStarted(WebView view, String url, Bitmap favicon) {
                 progress.setVisibility(View.VISIBLE);
             }
@@ -106,7 +162,7 @@ public class MainActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
-                if (request.isForMainFrame()) showError(String.valueOf(error.getDescription()));
+                if (request.isForMainFrame() && !isDemo()) showError(String.valueOf(error.getDescription()));
             }
         });
 
@@ -215,7 +271,7 @@ public class MainActivity extends Activity {
             geoCallback.invoke(geoOrigin, hasLocation(), false);
             geoCallback = null;
         }
-        if (requestCode == REQ_START && hasLocation() && serverUrl() != null) web.reload();   // GPS darhol ishlashi uchun
+        if (requestCode == REQ_START && hasLocation()) web.reload();   // GPS darhol ishlashi uchun
     }
 
     // ------------------------------------------------------------------ server manzili
@@ -225,6 +281,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isOwnServer(Uri u) {
+        if (u != null && DEMO_HOST.equalsIgnoreCase(u.getHost())) return true;
         String base = serverUrl();
         if (base == null || u == null) return false;
         Uri b = Uri.parse(base);
@@ -272,8 +329,7 @@ public class MainActivity extends Activity {
             }
             getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(KEY_URL, u).apply();
             dialog.dismiss();
-            web.clearHistory();
-            web.loadUrl(u + "/");
+            setDemo(false);
         }));
         dialog.show();
     }
@@ -297,7 +353,7 @@ public class MainActivity extends Activity {
     private class Bridge {
         @JavascriptInterface
         public void retry() {
-            runOnUiThread(() -> { String u = serverUrl(); if (u != null) web.loadUrl(u + "/"); });
+            runOnUiThread(() -> web.loadUrl(startUrl()));
         }
 
         @JavascriptInterface
@@ -319,11 +375,19 @@ public class MainActivity extends Activity {
             web.goBack();
             return;
         }
+        final boolean demo = isDemo();
+        String[] items = demo
+                ? new String[]{"Ilovadan chiqish", "Sinov ma'lumotlarini tozalash", "Haqiqiy serverga ulanish"}
+                : new String[]{"Ilovadan chiqish", "Server manzilini o'zgartirish", "Sinov rejimiga o'tish (serversiz)"};
         new AlertDialog.Builder(this)
-                .setTitle("Xomashyo")
-                .setItems(new String[]{"Ilovadan chiqish", "Server manzilini o'zgartirish"}, (d, which) -> {
+                .setTitle(demo ? "Xomashyo — sinov rejimi" : "Xomashyo")
+                .setItems(items, (d, which) -> {
                     if (which == 0) finish();
-                    else askServer(false);
+                    else if (which == 1 && demo) {
+                        web.evaluateJavascript("window.XOM_DEMO && XOM_DEMO.reset()", v -> web.loadUrl(DEMO_URL));
+                    } else if (which == 1) askServer(false);
+                    else if (demo) askServer(false);
+                    else setDemo(true);
                 })
                 .setNegativeButton("Bekor", null)
                 .show();

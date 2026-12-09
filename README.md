@@ -73,6 +73,8 @@ Telegram faqat **HTTPS** manzilni ochadi: serverni domen + HTTPS (nginx/Caddy + 
 `android/` papkasida telefon uchun ilova bor. U serverdagi saytni ilova ichida ochadi (oflayn navbat, GPS, kamera ishlaydi).
 - APK ni GitHub o'zi yig'adi: `android/` o'zgarganda yoki **Actions → Android APK → Run workflow** bosilganda.
   Tayyor fayl **Releases → apk → Xomashyo.apk** da turadi.
-- Birinchi ochilganda server manzili so'raladi: `https://domeningiz.uz` (tavsiya) yoki sinash uchun
-  shu Wi-Fi'dagi kompyuter manzili `http://192.168.x.x:8000`. Keyin "Orqaga" tugmasi orqali o'zgartirish mumkin.
-- GPS telefon brauzerida faqat **https** manzilda ishlaydi; http (lokal) manzilda xaridlar joylashuvsiz saqlanadi.
+- **Sinov rejimi (standart):** ilova ochilishi bilan serversiz ishlaydi — sahifalar APK ichida, ma'lumotlar telefonda saqlanadi.
+  Akkauntlar: `ishchi` / `123456`, `xojayin` / `123456`, `admin` / `123456`.
+- **Haqiqiy serverga ulanish:** ilovada "Orqaga" tugmasi → "Haqiqiy serverga ulanish" → `https://domeningiz.uz`.
+  Shu menyudan sinov ma'lumotlarini tozalash yoki sinov rejimiga qaytish mumkin.
+- GPS faqat https manzilda ishlaydi (sinov rejimi ham https hisoblanadi).
